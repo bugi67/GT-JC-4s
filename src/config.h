@@ -28,9 +28,9 @@
 // I2C addresses
 #define ADDR_PCF8574_C_LO  0x38   // C relays bits 0-7
 #define ADDR_PCF8574_C_HI  0x39   // C bit 8 + tuner mode switches + K-Tune (P3, outputs P0-P3)
-                                  // + sense inputs P4-P7: F-PWR/Z-HIGH/Z-LOW/PHASE (see PCF8574_C_HI_INPUT_MASK)
-#define PCF8574_C_HI_INPUT_MASK 0xF0   // P4-P7 must always be written '1' (released) so the quasi-
-                                       // bidirectional PCF8574 lets the external sense circuit drive them
+                                  // P4-P7 unused on this board (see PCF8574_C_HI_INPUT_MASK)
+#define PCF8574_C_HI_INPUT_MASK 0xF0   // P4-P7 always written '1' (held high) -- formerly released
+                                       // for an external sense-input circuit, no longer present
 #define ADDR_PCF8574_L_HI  0x3A   // L bits 1-8 → P0-P7
 #define ADDR_PCF8574_L_LO  0x3B   // L0→P3, L9→P0, L10→P1; P2=Input (Ant A)
 // ADS1115 16-bit ADC (replaces the old PCF8591, same I2C address), driven via
@@ -119,10 +119,6 @@ static const float C_PF[] = {
 #define MQTT_PUB_TUNE_PROGRESS MQTT_ROOT "/tune/progress"
 #define MQTT_SUB_KTUNE         MQTT_ROOT "/ktune"
 #define MQTT_PUB_FB_KTUNE      MQTT_ROOT "/feedback/ktune"
-#define MQTT_PUB_FB_FPWR       MQTT_ROOT "/feedback/fpwr"    // sense inputs, raw (polarity uncalibrated)
-#define MQTT_PUB_FB_ZHIGH      MQTT_ROOT "/feedback/zhigh"
-#define MQTT_PUB_FB_ZLOW       MQTT_ROOT "/feedback/zlow"
-#define MQTT_PUB_FB_PHASE      MQTT_ROOT "/feedback/phase"
 #define MQTT_PUB_LOG           MQTT_ROOT "/log"
 #define MQTT_PUB_IP            MQTT_ROOT "/ip"
 #define MQTT_PUB_MAC           MQTT_ROOT "/mac"
@@ -146,9 +142,9 @@ static const float C_PF[] = {
 #define MQTT_RECONNECT_MS      5000
 #define RSSI_INTERVAL_MS       10000
 // publishStatus() (SWR/power/L/C/etc.) is otherwise edge-triggered on L/C/
-// mode/kTune/freq/sense-input changes, so keying RF without changing the
-// tuner's position (e.g. no AutoTune running) never republished SWR/power
-// at all. Periodic fallback: fast while transmitting, slow while idle.
+// mode/kTune/freq changes, so keying RF without changing the tuner's
+// position (e.g. no AutoTune running) never republished SWR/power at all.
+// Periodic fallback: fast while transmitting, slow while idle.
 #define STATUS_INTERVAL_TX_MS  500
 #define STATUS_INTERVAL_IDLE_MS 10000
 #define WEB_PORT               80
