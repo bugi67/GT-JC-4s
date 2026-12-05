@@ -170,54 +170,92 @@ static uint16_t readADS1115(uint8_t channel) {
     return raw > 0 ? (uint16_t)raw : 0;
 }
 
-// RF power calibration curve (ADS1115 voltage -> watts), measured directly
-// on this hardware. Superseded 2026-12-05: the original 2026-11-05 table (6
-// points, 1-10W) was fit against the Elecraft KX3's own front-panel power
-// setting, not a real reference wattmeter — a wider real-world dataset later
-// showed it under-reported badly once extrapolated past 10W (e.g. ~54W
-// reported for a true ~102W, at 1830 kHz). Rebuilt from a proper calibration
-// run: Bird LP-100 as primary reference (Drake WH-7 as a cross-check, both
-// against a Flex 8600 driving 1-100W), at three HF bands (1830/3530/5357
-// kHz), 13 power levels each. The three bands didn't collapse onto exactly
-// the same curve -- true power varied up to ~10-15% between bands at a
-// matching ADS1115 reading (e.g. near 60-80W), consistent with the coupler
-// having some real frequency-dependent response across a 3x frequency span
-// -- but the firmware only supports one frequency-independent curve, so
-// each power level below is the straight average across all three bands
-// rather than adding per-band calibration complexity. Expect single-digit-
-// percent error within 1-100W; readings above 100W extrapolate linearly
-// past the last segment and are indicative only until recalibrated with
-// real higher-power points (user plans this with a separate amplifier).
+// RF power calibration curves (ADS1115 voltage -> watts), measured directly
+// on this hardware. History: the original 2026-11-05 table (6 points, 1-10W)
+// was fit against the Elecraft KX3's own front-panel power setting, not a
+// real reference wattmeter, and under-reported badly once extrapolated past
+// 10W (e.g. ~54W reported for a true ~102W at 1830 kHz). A 2026-12-05
+// recalibration against real reference wattmeters (Bird LP-100 primary,
+// Drake WH-7 cross-check, Flex 8600 as source, 1-100W at three HF bands)
+// found the three bands did NOT share one curve — true power varied up to
+// ~10-15% between bands at a matching ADS1115 reading (e.g. near 60-80W),
+// consistent with the coupler having real frequency-dependent response
+// across a 3x frequency span. Initially pooled/averaged into one curve, but
+// live comparison against the LP-100 kept landing several percent off at
+// 3530 kHz specifically — so this now carries one table PER calibrated band
+// instead, selected by nearest freq_kHz match (wavenodePowerW() below).
+// Expect single-digit-percent error within 1-100W AT the 3 calibrated bands;
+// other frequencies fall back to the nearest one. Readings above 100W
+// extrapolate linearly past the last segment and are indicative only until
+// recalibrated with real higher-power points (user plans this with a
+// separate amplifier, which would also be a chance to fill in the bands
+// between 1830/3530/5357 kHz instead of nearest-matching to them).
 struct PowerCalPoint { float volts, watts; };
-static const PowerCalPoint GTJC4S_PWR_CAL[] = {
-    {0.00000f,   0.0f},
-    {0.03466f,   1.12f},   // nominal 1W, avg of 3 bands (LP100: 1.11/1.11/1.13)
-    {0.06056f,   2.14f},   // nominal 2W (LP100: 2.20/1.97/2.24)
-    {0.12386f,   5.40f},   // nominal 5W (LP100: 5.52/5.09/5.59)
-    {0.19826f,  10.78f},   // nominal 10W (LP100: 11.04/10.00/11.31)
-    {0.29762f,  21.69f},   // nominal 20W (LP100: 21.47/21.00/22.61)
-    {0.37490f,  32.33f},   // nominal 30W (LP100: 32.50/31.00/33.50)
-    {0.43857f,  42.87f},   // nominal 40W (LP100: 42.00/42.30/44.30)
-    {0.49413f,  52.03f},   // nominal 50W (LP100: 51.00/51.00/54.10)
-    {0.54823f,  63.53f},   // nominal 60W (LP100: 61.70/62.50/66.40)
-    {0.59497f,  73.63f},   // nominal 70W (LP100: 71.90/72.30/76.70)
-    {0.63802f,  84.27f},   // nominal 80W (LP100: 82.10/83.40/87.30)
-    {0.67740f,  94.57f},   // nominal 90W (LP100: 92.60/93.60/97.50)
-    {0.71162f, 103.93f},   // nominal 100W (LP100: 101.50/103.10/107.20)
-};
-static const int GTJC4S_PWR_CAL_N = sizeof(GTJC4S_PWR_CAL) / sizeof(GTJC4S_PWR_CAL[0]);
 
-// Piecewise-linear interpolation over the table above; extrapolates linearly
-// past the last point rather than clamping at 100W, since nothing stops a
+static const PowerCalPoint PWR_CAL_1830[] = {
+    {0.00000f,   0.0f},
+    {0.03250f,   1.11f}, {0.06164f,   2.20f}, {0.12439f,   5.52f}, {0.19458f,  11.04f},
+    {0.28842f,  21.47f}, {0.36570f,  32.50f}, {0.42311f,  42.00f}, {0.47169f,  51.00f},
+    {0.52137f,  61.70f}, {0.56442f,  71.90f}, {0.60306f,  82.10f}, {0.63949f,  92.60f},
+    {0.67041f, 101.50f},
+};
+static const PowerCalPoint PWR_CAL_3530[] = {
+    {0.00000f,   0.0f},
+    {0.03574f,   1.11f}, {0.05517f,   1.97f}, {0.11968f,   5.09f}, {0.19679f,  10.00f},
+    {0.29615f,  21.00f}, {0.37233f,  31.00f}, {0.43967f,  42.30f}, {0.50149f,  51.00f},
+    {0.55559f,  62.50f}, {0.60417f,  72.30f}, {0.65053f,  83.40f}, {0.69138f,  93.60f},
+    {0.72781f, 103.10f},
+};
+static const PowerCalPoint PWR_CAL_5357[] = {
+    {0.00000f,   0.0f},
+    {0.03574f,   1.13f}, {0.06488f,   2.24f}, {0.12753f,   5.59f}, {0.20341f,  11.31f},
+    {0.30829f,  22.61f}, {0.38668f,  33.50f}, {0.45292f,  44.30f}, {0.50922f,  54.10f},
+    {0.56773f,  66.40f}, {0.61631f,  76.70f}, {0.66047f,  87.30f}, {0.70132f,  97.50f},
+    {0.73665f, 107.20f},
+};
+// Pooled/averaged curve, kept only as the fallback for freq_kHz==0 (no CAT/
+// MQTT frequency feed) -- can't pick a nearest band without knowing the
+// frequency, and this is still far better than the old KX3-only table.
+static const PowerCalPoint PWR_CAL_UNKNOWN_FREQ[] = {
+    {0.00000f,   0.0f},
+    {0.03466f,   1.12f}, {0.06056f,   2.14f}, {0.12386f,   5.40f}, {0.19826f,  10.78f},
+    {0.29762f,  21.69f}, {0.37490f,  32.33f}, {0.43857f,  42.87f}, {0.49413f,  52.03f},
+    {0.54823f,  63.53f}, {0.59497f,  73.63f}, {0.63802f,  84.27f}, {0.67740f,  94.57f},
+    {0.71162f, 103.93f},
+};
+
+struct PowerCalTable { const PowerCalPoint* points; int n; uint16_t freqKHz; };
+static const PowerCalTable PWR_CAL_BANDS[] = {
+    { PWR_CAL_1830, sizeof(PWR_CAL_1830) / sizeof(PWR_CAL_1830[0]), 1830 },
+    { PWR_CAL_3530, sizeof(PWR_CAL_3530) / sizeof(PWR_CAL_3530[0]), 3530 },
+    { PWR_CAL_5357, sizeof(PWR_CAL_5357) / sizeof(PWR_CAL_5357[0]), 5357 },
+};
+
+// Piecewise-linear interpolation over one table; extrapolates linearly past
+// the last point rather than clamping at 100W, since nothing stops a
 // higher-power run from being logged even if it's past the calibrated range.
-static float wavenodePowerW(float voltageV) {
-    if (voltageV <= GTJC4S_PWR_CAL[0].volts) return 0.0f;
+static float interpPowerW(const PowerCalPoint* table, int n, float voltageV) {
+    if (voltageV <= table[0].volts) return 0.0f;
     int i = 1;
-    while (i < GTJC4S_PWR_CAL_N - 1 && voltageV > GTJC4S_PWR_CAL[i].volts) i++;
-    const PowerCalPoint& a = GTJC4S_PWR_CAL[i - 1];
-    const PowerCalPoint& b = GTJC4S_PWR_CAL[i];
+    while (i < n - 1 && voltageV > table[i].volts) i++;
+    const PowerCalPoint& a = table[i - 1];
+    const PowerCalPoint& b = table[i];
     float t = (voltageV - a.volts) / (b.volts - a.volts);
     return a.watts + t * (b.watts - a.watts);
+}
+
+static float wavenodePowerW(float voltageV, uint16_t freqKHz) {
+    if (freqKHz == 0) {
+        return interpPowerW(PWR_CAL_UNKNOWN_FREQ,
+                             sizeof(PWR_CAL_UNKNOWN_FREQ) / sizeof(PWR_CAL_UNKNOWN_FREQ[0]), voltageV);
+    }
+    const PowerCalTable* best = &PWR_CAL_BANDS[0];
+    int32_t bestDist = abs((int32_t)freqKHz - (int32_t)best->freqKHz);
+    for (size_t i = 1; i < sizeof(PWR_CAL_BANDS) / sizeof(PWR_CAL_BANDS[0]); i++) {
+        int32_t d = abs((int32_t)freqKHz - (int32_t)PWR_CAL_BANDS[i].freqKHz);
+        if (d < bestDist) { bestDist = d; best = &PWR_CAL_BANDS[i]; }
+    }
+    return interpPowerW(best->points, best->n, voltageV);
 }
 
 SWRResult I2CController::measureSWR(uint16_t minVfwd) {
@@ -252,8 +290,9 @@ SWRResult I2CController::measureSWR(uint16_t minVfwd) {
     // a matching TLC2272 op-amp stage + 4:1 divider, so rho = Vrev/Vfwd needs
     // no asymmetry fix (unlike the old PCF8591 bridge).
 
-    float powerFwdW = wavenodePowerW(vfwdAvg * ADS1115_VOLTS_PER_COUNT);
-    float powerRefW = wavenodePowerW(vrevAvg * ADS1115_VOLTS_PER_COUNT);
+    uint16_t curFreqKHz = stateGet(&TunerState::freq_kHz);
+    float powerFwdW = wavenodePowerW(vfwdAvg * ADS1115_VOLTS_PER_COUNT, curFreqKHz);
+    float powerRefW = wavenodePowerW(vrevAvg * ADS1115_VOLTS_PER_COUNT, curFreqKHz);
 
     SWRResult res = {0.0f, 0.0f, (uint16_t)(vfwdAvg + 0.5f), (uint16_t)(vrevAvg + 0.5f),
                       powerFwdW, powerRefW};
