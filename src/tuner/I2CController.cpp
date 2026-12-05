@@ -171,36 +171,44 @@ static uint16_t readADS1115(uint8_t channel) {
 }
 
 // RF power calibration curve (ADS1115 voltage -> watts), measured directly
-// on this hardware (2026-11-05, 50 ohm load, SWR 1.01-1.02 throughout) rather
-// than borrowed from a sensor datasheet — an initial attempt using WaveNode's
-// published HF-1/UHF-1 POWER_CAL_3 curve was off by ~3.5x against a real 5W
-// reference, showing this coupler/divider/buffer chain has its own transfer
-// characteristic, not WaveNode's. The 6 real points below span 1-10W (the
-// only range available for live calibration); the per-segment exponent
-// (power vs. voltage) rises smoothly from ~1.0 near 1-2W to ~1.8 near 7-10W,
-// consistent with a real diode detector's transition from its square-law
-// (low-level, V proportional to power) toward its linear (higher-level, V
-// proportional to RF voltage amplitude) region — not measurement noise.
-// Source power levels are the Elecraft KX3's own front-panel setting, not an
-// inline power meter — good enough to fit a sane curve shape, but the whole
-// table's absolute scale should be rechecked against a real inline power
-// meter when available. Readings above 10W extrapolate linearly past the
-// last segment; treat them as indicative only until recalibrated with real
-// higher-power points.
+// on this hardware. Superseded 2026-12-05: the original 2026-11-05 table (6
+// points, 1-10W) was fit against the Elecraft KX3's own front-panel power
+// setting, not a real reference wattmeter — a wider real-world dataset later
+// showed it under-reported badly once extrapolated past 10W (e.g. ~54W
+// reported for a true ~102W, at 1830 kHz). Rebuilt from a proper calibration
+// run: Bird LP-100 as primary reference (Drake WH-7 as a cross-check, both
+// against a Flex 8600 driving 1-100W), at three HF bands (1830/3530/5357
+// kHz), 13 power levels each. The three bands didn't collapse onto exactly
+// the same curve -- true power varied up to ~10-15% between bands at a
+// matching ADS1115 reading (e.g. near 60-80W), consistent with the coupler
+// having some real frequency-dependent response across a 3x frequency span
+// -- but the firmware only supports one frequency-independent curve, so
+// each power level below is the straight average across all three bands
+// rather than adding per-band calibration complexity. Expect single-digit-
+// percent error within 1-100W; readings above 100W extrapolate linearly
+// past the last segment and are indicative only until recalibrated with
+// real higher-power points (user plans this with a separate amplifier).
 struct PowerCalPoint { float volts, watts; };
 static const PowerCalPoint GTJC4S_PWR_CAL[] = {
-    {0.00000f,  0.0f},
-    {0.03250f,  1.0f},   // vfwd=260
-    {0.06488f,  2.0f},   // vfwd=519
-    {0.08975f,  3.0f},   // vfwd=718
-    {0.12125f,  5.0f},   // vfwd=970
-    {0.15263f,  7.0f},   // vfwd=1221
-    {0.18575f, 10.0f},   // vfwd=1486
+    {0.00000f,   0.0f},
+    {0.03466f,   1.12f},   // nominal 1W, avg of 3 bands (LP100: 1.11/1.11/1.13)
+    {0.06056f,   2.14f},   // nominal 2W (LP100: 2.20/1.97/2.24)
+    {0.12386f,   5.40f},   // nominal 5W (LP100: 5.52/5.09/5.59)
+    {0.19826f,  10.78f},   // nominal 10W (LP100: 11.04/10.00/11.31)
+    {0.29762f,  21.69f},   // nominal 20W (LP100: 21.47/21.00/22.61)
+    {0.37490f,  32.33f},   // nominal 30W (LP100: 32.50/31.00/33.50)
+    {0.43857f,  42.87f},   // nominal 40W (LP100: 42.00/42.30/44.30)
+    {0.49413f,  52.03f},   // nominal 50W (LP100: 51.00/51.00/54.10)
+    {0.54823f,  63.53f},   // nominal 60W (LP100: 61.70/62.50/66.40)
+    {0.59497f,  73.63f},   // nominal 70W (LP100: 71.90/72.30/76.70)
+    {0.63802f,  84.27f},   // nominal 80W (LP100: 82.10/83.40/87.30)
+    {0.67740f,  94.57f},   // nominal 90W (LP100: 92.60/93.60/97.50)
+    {0.71162f, 103.93f},   // nominal 100W (LP100: 101.50/103.10/107.20)
 };
 static const int GTJC4S_PWR_CAL_N = sizeof(GTJC4S_PWR_CAL) / sizeof(GTJC4S_PWR_CAL[0]);
 
 // Piecewise-linear interpolation over the table above; extrapolates linearly
-// past the last point rather than clamping at 10W, since nothing stops a
+// past the last point rather than clamping at 100W, since nothing stops a
 // higher-power run from being logged even if it's past the calibrated range.
 static float wavenodePowerW(float voltageV) {
     if (voltageV <= GTJC4S_PWR_CAL[0].volts) return 0.0f;
